@@ -1186,6 +1186,8 @@ struct strMtConfig
         uint8_t equalSliceNumber = 8;
 
         uint8_t usbAudioMode = 0;
+        // 0 = Off, 1-16 = MIDI channel.
+        uint8_t fxMuteMidiChannel = 0;
 
     } common;
 

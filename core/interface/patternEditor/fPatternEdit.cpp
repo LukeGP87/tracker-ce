@@ -1,3 +1,4 @@
+#include <atomic>
 #include "mtStructs.h"
 #include "patternEditor/patternEditor.h"
 #include <algorithm>
@@ -169,8 +170,41 @@ void cPatternEditor::initExternalRamState()
 elapsedMillis patternRefreshTimer;
 elapsedMillis playheadBlinkTimer;
 
+static std::atomic<uint32_t> midiFxMuteSelection{0};
+
+void cPatternEditor::publishMidiFxMuteSelection()
+{
+    if (!moduleRefresh)
+    {
+        midiFxMuteSelection.store(
+            0, std::memory_order_relaxed);
+        return;
+    }
+
+    int first = trackerPattern.actualTrack;
+    int last = first;
+
+    if (trackerPattern.selectState == 2)
+    {
+        first = trackerPattern.selectStartTrack;
+        last = trackerPattern.selectEndTrack;
+    }
+
+    midiFxMuteSelection.store(
+        FxMute::encodeSelection(
+            first, last, getProjectMaxTracks()),
+        std::memory_order_relaxed);
+}
+
+uint32_t cPatternEditor::getMidiFxMuteSelection() const
+{
+    return midiFxMuteSelection.load(
+        std::memory_order_relaxed);
+}
+
 void cPatternEditor::update()
 {
+    publishMidiFxMuteSelection();
     // zarzadznie renderowaniem zaznaczenia ---------------------------
     uint8_t managerStatus = newFileManager.getStatus();
 
@@ -250,6 +284,14 @@ void cPatternEditor::update()
     showPattern(0, buttons->isButtonPressed(interfaceButtonShift));
 
     readPatternState();
+
+    const uint32_t displayedMuteMask =
+        isMicVolView ? 0u : sequencer.getFxMuteDisplayMask();
+
+    if (trackerPattern.fxColumnMuteMask != displayedMuteMask)
+    {
+        refreshPattern();
+    }
 
     if (sequencer.isStop())
     {
@@ -354,11 +396,15 @@ void cPatternEditor::start(uint32_t options)
 
     refreshEditState();
 
+
     focusOnPattern();
+    publishMidiFxMuteSelection();
 }
 
 void cPatternEditor::stop()
 {
+    midiFxMuteSelection.store(
+        0, std::memory_order_relaxed);
     if (mtPopups.isNoteKeyboardPopupActive())
     {
         mtPopups.toggleNoteKeyboardPopup();
@@ -505,6 +551,8 @@ void cPatternEditor::refreshPattern()
 {
     seq = sequencer.getPatternToUI();
     trackerPattern.tracksCount = getProjectMaxTracks();
+    trackerPattern.fxColumnMuteMask =
+        isMicVolView ? 0u : sequencer.getFxMuteDisplayMask();
     trackerPattern.patternLength = seq->track[0].length + 1;
     trackerPattern.selectedParam = editParam;
 
@@ -2787,10 +2835,48 @@ static void functInstrument(uint8_t state)
 }
 
 //-----------------------------------------------------------------------------------
+static bool handleFxMuteShortcut(int slot)
+{
+    if (!PTE->buttons->isButtonPressed(interfaceButtonShift) ||
+        PTE->isMicVolView ||
+        PTE->fillState > 0 ||
+        PTE->selectedPlace >= 0 ||
+        mtPopups.isNoteKeyboardPopupActive() ||
+        mtPopups.getStepPopupState() != stepPopupNone)
+        return false;
+
+    int firstTrack = PTE->trackerPattern.actualTrack;
+    int lastTrack = firstTrack;
+
+    if (PTE->trackerPattern.selectState == 2)
+    {
+        firstTrack = PTE->trackerPattern.selectStartTrack;
+        lastTrack = PTE->trackerPattern.selectEndTrack;
+    }
+
+    sequencer.toggleFxSlotMute(firstTrack, lastTrack, slot);
+
+    PTE->refreshPattern();
+
+    return true;
+}
+
 static void functFx1(uint8_t state)
 {
+    static bool muteShortcutConsumed = false;
+
+    if (state == buttonRelease && muteShortcutConsumed)
+    {
+        muteShortcutConsumed = false;
+        return;
+    }
+
     if (state == buttonPress)
     {
+        muteShortcutConsumed = handleFxMuteShortcut(1);
+        if (muteShortcutConsumed)
+            return;
+
         PTE->setStepButtonState(2, 1);
         PTE->wasNotesEditBefore = 0;
         PTE->previousEditParam = PTE->editParam;
@@ -2845,8 +2931,20 @@ static void functFx1(uint8_t state)
 //-----------------------------------------------------------------------------------
 static void functFx2(uint8_t state)
 {
+    static bool muteShortcutConsumed = false;
+
+    if (state == buttonRelease && muteShortcutConsumed)
+    {
+        muteShortcutConsumed = false;
+        return;
+    }
+
     if (state == buttonPress)
     {
+        muteShortcutConsumed = handleFxMuteShortcut(0);
+        if (muteShortcutConsumed)
+            return;
+
         PTE->setStepButtonState(3, 1);
         //		PTE->wasNotesEditBefore = 0;
         PTE->previousEditParam = PTE->editParam;

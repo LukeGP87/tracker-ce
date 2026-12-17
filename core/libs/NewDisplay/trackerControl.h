@@ -54,6 +54,17 @@ struct strTrackerPattern
     uint8_t tracksCount = kTrackCount;
 
     uint8_t inactive[kTrackCount];
+    uint32_t fxColumnMuteMask = 0;
+
+    bool isFxColumnMuted(int track, int column) const
+    {
+        if (track < 0 || track >= kTrackCount ||
+            track >= 16 || column < 0 || column >= 2)
+            return false;
+
+        return (fxColumnMuteMask &
+                (uint32_t{1} << (column * 16 + track))) != 0;
+    }
 
     bool showTrackNames;
     const char* tracksNames[kTrackCount];
@@ -99,6 +110,7 @@ struct strTrackerPattern
         popupMode = 0;
         tracksCount = kTrackCount;
         showTrackNames = false;
+        fxColumnMuteMask = 0;
     }
 };
 

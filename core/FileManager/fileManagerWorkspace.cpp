@@ -20,6 +20,9 @@ bool cFileManager::createNewProjectInWorkspace()
     currentProjectPatch[0] = 0;
 
     getDefaultProject(&mtProject);
+
+    // New projects start with all FX columns unmuted.
+    sequencer.clearFxSlotMutes();
     mtProject.values.projectNotSavedFlag = 2; // nie zapiany do folderu Projects
     mtProject.values.actualPattern = 1;
 

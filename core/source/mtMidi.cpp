@@ -270,10 +270,33 @@ void handleUsbNoteOff(byte channel, byte pitch, [[maybe_unused]] byte velocity)
     }
 }
 
+static bool handleMidiFxMute(
+    byte channel, byte number, byte value)
+{
+    const uint8_t muteChannel =
+        mtConfig.common.fxMuteMidiChannel;
+
+    if (muteChannel == 0 || channel != muteChannel)
+        return false;
+
+    if (number < 20 || number > 53)
+        return false;
+
+    const uint32_t selection = number >= 52
+        ? PTE->getMidiFxMuteSelection()
+        : 0u;
+
+    return sequencer.handleMidiFxMute(
+        number, value, selection);
+}
+
 void handleJackControlChange(byte channel, byte number, byte value)
 {
 
     if ((mtConfig.midi.ccInMode == ccIn_None) || (mtConfig.midi.ccInMode == ccIn_usb))
+        return;
+
+    if (handleMidiFxMute(channel, number, value))
         return;
 
     if ((channel == mtConfig.midi.ccInChannel) || (mtConfig.midi.ccInChannel == ALL_CC_CHANNELS))
@@ -291,6 +314,9 @@ void handleJackControlChange(byte channel, byte number, byte value)
 void handleUSBControlChange(byte channel, byte number, byte value)
 {
     if ((mtConfig.midi.ccInMode == ccIn_None) || (mtConfig.midi.ccInMode == ccIn_jack))
+        return;
+
+    if (handleMidiFxMute(channel, number, value))
         return;
 
     if ((channel == mtConfig.midi.ccInChannel) || (mtConfig.midi.ccInChannel == ALL_CC_CHANNELS))

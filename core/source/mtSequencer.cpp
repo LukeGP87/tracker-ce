@@ -247,6 +247,46 @@ AUDIO_CORE_RAM void Sequencer::tick_uStep(void)
     }
 }
 
+// Runtime FX mute interface.
+static_assert(kAllTracks <= FxMute::kMaxTracks);
+static_assert(Sequencer::kStepFxSlots == FxMute::kSlotCount);
+
+uint32_t Sequencer::getFxMuteMask() const
+{
+    return fxMuteState.getMask();
+}
+
+bool Sequencer::isFxSlotMuted(int track, int slot) const
+{
+    return fxMuteState.isMuted(track, slot);
+}
+
+void Sequencer::toggleFxSlotMute(
+    int firstTrack, int lastTrack, int slot)
+{
+    fxMuteState.toggle(
+        firstTrack, lastTrack, slot, getProjectMaxTracks());
+}
+
+void Sequencer::setFxSlotMute(
+    int firstTrack, int lastTrack, int slot, bool muted)
+{
+    fxMuteState.set(
+        firstTrack, lastTrack, slot, muted, getProjectMaxTracks());
+}
+
+bool Sequencer::handleMidiFxMute(
+    uint8_t number, uint8_t value, uint32_t selection)
+{
+    return fxMuteState.handleControlChange(
+        number, value, selection, getProjectMaxTracks());
+}
+
+void Sequencer::clearFxSlotMutes()
+{
+    fxMuteState.clear();
+}
+
 AUDIO_CORE_RAM void Sequencer::play_microStep(int row)
 {
     assert(row < kAllTracks);
@@ -256,6 +296,21 @@ AUDIO_CORE_RAM void Sequencer::play_microStep(int row)
 
     strPlayer::strPlayerTrack::strSendStep& stepToSend = player.track[row].stepToSend;
     strPlayer::strPlayerTrack::strSendStep& stepSent = player.track[row].stepSent;
+
+    // Cancel ongoing pattern FX when their columns are muted.
+    if (playerRow.roll.isOn &&
+        !playerRow.rollFromCustomFx &&
+        isFxSlotMuted(row, playerRow.roll.fxSlot))
+    {
+        playerRow.roll.reset();
+    }
+
+    // Pattern arpeggiation requires both FX columns.
+    if (playerRow.arp.isOn &&
+        (isFxSlotMuted(row, 0) || isFxSlotMuted(row, 1)))
+    {
+        playerRow.arp.reset();
+    }
 
     bool forceFirstRollWhenNoNote = 0; // potrzebne jak rolka wchodzi jako efekt bez nuty
 
@@ -278,17 +333,33 @@ AUDIO_CORE_RAM void Sequencer::play_microStep(int row)
                (uint8_t*)&patternRow.step[playerRow.actual_pos],
                sizeof(strPattern::strTrack::strStep));
 
+        // Capture mute state for the original pattern FX commands.
+        const uint32_t trackFxMutes =
+            getFxMuteMask() >> row;
+
+        const bool mutePatternFx0 =
+            (trackFxMutes & 1u) &&
+            stepToSend.fx[0].type != fx.FX_TYPE_NONE;
+
+        const bool mutePatternFx1 =
+            (trackFxMutes & (1u << FxMute::kMaxTracks)) &&
+            stepToSend.fx[1].type != fx.FX_TYPE_NONE;
+
+        playerRow.customFxSlotForStep = -1;
+
         if (isCustomPlayMode(row))
         {
             if (playerRow.custom_fx)
             {
                 if (stepToSend.fx[0].type == fx.FX_TYPE_NONE)
                 {
+                    playerRow.customFxSlotForStep = 0;
                     stepToSend.fx[0].type = playerRow.custom_fx;
                     stepToSend.fx[0].value = playerRow.custom_fx_value;
                 }
                 else if (stepToSend.fx[1].type == fx.FX_TYPE_NONE)
                 {
+                    playerRow.customFxSlotForStep = 1;
                     stepToSend.fx[1].type = playerRow.custom_fx;
                     stepToSend.fx[1].value = playerRow.custom_fx_value;
                 }
@@ -296,6 +367,34 @@ AUDIO_CORE_RAM void Sequencer::play_microStep(int row)
         }
 
         //		playerRow.micromove.isActive = 0;
+        // Suppress muted pattern FX without changing stored pattern data.
+        if (mutePatternFx0)
+        {
+            stepToSend.fx[0].type = fx.FX_TYPE_NONE;
+            stepToSend.fx[0].value = 0;
+        }
+
+        if (mutePatternFx1)
+        {
+            stepToSend.fx[1].type = fx.FX_TYPE_NONE;
+            stepToSend.fx[1].value = 0;
+        }
+
+        // Random Value requires an active companion FX command.
+        if (mutePatternFx0 &&
+            stepToSend.fx[1].type == fx.FX_TYPE_RANDOM_VALUE)
+        {
+            stepToSend.fx[1].type = fx.FX_TYPE_NONE;
+            stepToSend.fx[1].value = 0;
+        }
+
+        if (mutePatternFx1 &&
+            stepToSend.fx[0].type == fx.FX_TYPE_RANDOM_VALUE)
+        {
+            stepToSend.fx[0].type = fx.FX_TYPE_NONE;
+            stepToSend.fx[0].value = 0;
+        }
+
         playerRow.cancelStep = 0;
     }
 
@@ -783,6 +882,8 @@ AUDIO_CORE_RAM void Sequencer::play_microStep(int row)
 
                         playerRow.roll.isOn = 1;
                         playerRow.roll.fxSlot = fxIndex;
+                        playerRow.rollFromCustomFx =
+                            playerRow.customFxSlotForStep == fxIndex;
                         playerRow.roll.val = _fx.value;
                         playerRow.roll.type = getRollType(_fx.value);
                         playerRow.roll.period = _fx.value;
@@ -841,6 +942,13 @@ AUDIO_CORE_RAM void Sequencer::play_microStep(int row)
 
         if (!playerRow.cancelStep)
         {
+            if (playerRow.micromove.isActive &&
+                !playerRow.micromove.isArmed)
+            {
+                playerRow.delayedCustomFxSlot =
+                    playerRow.customFxSlotForStep;
+            }
+
             playerRow.micromove.arm(playerRow.stepToSend);
         }
     }
@@ -864,6 +972,8 @@ AUDIO_CORE_RAM void Sequencer::play_microStep(int row)
         playerRow.micromove.reset();
         startStep = 1;
         playerRow.stepToSend = playerRow.micromove.stepToMove;
+        playerRow.customFxSlotForStep =
+            playerRow.delayedCustomFxSlot;
     }
 
     // **************************
@@ -871,6 +981,17 @@ AUDIO_CORE_RAM void Sequencer::play_microStep(int row)
     // **************************
     if (startStep && !playerRow.recOpen)
     {
+        // Recheck mute state before executing a prepared note.
+        for (int slot = 0; slot < kStepFxSlots; ++slot)
+        {
+            if (slot != playerRow.customFxSlotForStep &&
+                isFxSlotMuted(row, slot))
+            {
+                stepToSend.fx[slot].type = fx.FX_TYPE_NONE;
+                stepToSend.fx[slot].value = 0;
+            }
+        }
+
         if (playerRow.stepOpen && playerRow.stepToSend.note >= 0)
         {
             // looks weird but keeps logic from commit
@@ -909,6 +1030,8 @@ AUDIO_CORE_RAM void Sequencer::play_microStep(int row)
 
                     playerRow.roll.isOn = 1;
                     playerRow.roll.fxSlot = fxIndex;
+                        playerRow.rollFromCustomFx =
+                            playerRow.customFxSlotForStep == fxIndex;
                     playerRow.roll.val = _fx.value;
                     playerRow.roll.type = getRollType(_fx.value);
                     playerRow.roll.period = _fx.value;
@@ -1069,6 +1192,11 @@ AUDIO_CORE_RAM void Sequencer::play_microStep(int row)
             playerRow.noteOpen = 1;
             playerRow.stepLength = 9999;
 
+            playerRow.sentCustomFxMask =
+                playerRow.customFxSlotForStep >= 0
+                    ? uint8_t(1u << playerRow.customFxSlotForStep)
+                    : 0;
+
             playerRow.stepSent = playerRow.stepToSend;
         }
         else if (stepToSend.note == STEP_NOTE_OFF_DEFAULT || stepToSend.note == STEP_NOTE_OFF_CUT ||
@@ -1080,6 +1208,11 @@ AUDIO_CORE_RAM void Sequencer::play_microStep(int row)
             playerRow.stepOpen = 0;
             playerRow.roll.reset();
 
+            playerRow.sentCustomFxMask =
+                playerRow.customFxSlotForStep >= 0
+                    ? uint8_t(1u << playerRow.customFxSlotForStep)
+                    : 0;
+
             playerRow.stepSent = playerRow.stepToSend;
         }
     }
@@ -1087,6 +1220,22 @@ AUDIO_CORE_RAM void Sequencer::play_microStep(int row)
     // **************************
     // 		kontynuowanie nuty
     // **************************
+    // Filter retrigger copies without modifying the active note record.
+    auto suppressMutedRetriggerFx =
+        [&](strPlayer::strPlayerTrack::strSendStep& step,
+            uint8_t customMask)
+    {
+        for (int slot = 0; slot < kStepFxSlots; ++slot)
+        {
+            if (!(customMask & (1u << slot)) &&
+                isFxSlotMuted(row, slot))
+            {
+                step.fx[slot].type = fx.FX_TYPE_NONE;
+                step.fx[slot].value = 0;
+            }
+        }
+    };
+
     if (playerRow.stepSent.note != STEP_NOTE_EMPTY && playerRow.performanceStepRepeater != 0)
     {
         uint16_t period = stutterValToPeriod(playerRow.performanceStepRepeater);
@@ -1108,6 +1257,9 @@ AUDIO_CORE_RAM void Sequencer::play_microStep(int row)
                     stopOpenNoteOnTrack(row, true);
                 }
 
+                suppressMutedRetriggerFx(
+                    playerRow.stepToSend,
+                    playerRow.sentCustomFxMask);
                 sendNoteOn(row, &playerRow.stepToSend);
                 playerRow.noteOpen = 1;
                 playerRow.noteTimer = 0;
@@ -1145,7 +1297,10 @@ AUDIO_CORE_RAM void Sequencer::play_microStep(int row)
             {
                 stopOpenNoteOnTrack(row, true);
             }
-            sendNoteOn(row, &playerRow.stepToSend);
+            suppressMutedRetriggerFx(
+                    playerRow.stepToSend,
+                    playerRow.sentCustomFxMask);
+                sendNoteOn(row, &playerRow.stepToSend);
             playerRow.noteOpen = 1;
             playerRow.noteTimer = 0;
 
@@ -1165,6 +1320,8 @@ AUDIO_CORE_RAM void Sequencer::play_microStep(int row)
                     (playerRow.stepTimer != 1 || forceFirstRollWhenNoNote))
                 {
                     playerRow.stepContRoll = playerRow.stepSent;
+                    uint8_t rollCustomFxMask =
+                        playerRow.sentCustomFxMask;
 
                     playerRow.noteLength = rollValToMicroSteps(playerRow.roll.period) / 2;
 
@@ -1193,6 +1350,14 @@ AUDIO_CORE_RAM void Sequencer::play_microStep(int row)
                         uint8_t rollVelo = getRollVelo(row, &playerRow.stepContRoll);
                         if (isSampleInstrument(playerRow.stepContRoll.instrument))
                         {
+                            const uint8_t slotBit =
+                                uint8_t(1u << playerRow.roll.fxSlot);
+
+                            if (playerRow.rollFromCustomFx)
+                                rollCustomFxMask |= slotBit;
+                            else
+                                rollCustomFxMask &= ~slotBit;
+
                             auto& fxItem = playerRow.stepContRoll.fx[playerRow.roll.fxSlot];
                             fxItem.type = fx.FX_TYPE_VOLUME;
                             fxItem.value = rollVelo > 100 ? 100 : rollVelo;
@@ -1215,7 +1380,11 @@ AUDIO_CORE_RAM void Sequencer::play_microStep(int row)
                     {
                         stopOpenNoteOnTrack(row, true);
                     }
+                    suppressMutedRetriggerFx(
+                        playerRow.stepContRoll,
+                        rollCustomFxMask);
                     sendNoteOn(row, &playerRow.stepContRoll);
+                    playerRow.sentCustomFxMask = rollCustomFxMask;
                     playerRow.noteOpen = 1;
                     playerRow.noteTimer = 0;
 

@@ -57,6 +57,8 @@ class cPatternEditor : public ModuleBase
     void moveCursorByStep(uint8_t);
     void moveCursorByStepParallel();
 
+    void publishMidiFxMuteSelection();
+    uint32_t getMidiFxMuteSelection() const;
     void refreshPatternFromOutsideModule();
     void refreshPattern();
     void onMaxTracksChanged(uint8_t maxTracks);

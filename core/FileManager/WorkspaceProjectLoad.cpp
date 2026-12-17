@@ -161,6 +161,9 @@ void WorkspaceProjectLoad::loadProjectFromWorkspaceFinish()
                newFileManager.getProjectPathfromProjectFile());
     }
 
+    // Reset temporary FX column mutes when loading a project.
+    sequencer.clearFxSlotMutes();
+
     sequencer.switchRamPatternsNow();
     newFileManager.startAudioEngine();
 

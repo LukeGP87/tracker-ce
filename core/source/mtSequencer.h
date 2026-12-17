@@ -1,6 +1,7 @@
 #ifndef _MTSEQUENCER_H_
 #define _MTSEQUENCER_H_
 
+#include "FxMute.h"
 #include "Platform.h"
 #include "internalTickClock.h"
 #include "mtChordDefs.h"
@@ -24,9 +25,24 @@ static constexpr int kNoChannel = -1;
 
 class Sequencer
 {
+  private:
+    FxMute fxMuteState;
 
   public:
     Sequencer();
+
+    // Runtime-only pattern FX column mute control.
+    uint32_t getFxMuteMask() const;
+    uint32_t getFxMuteDisplayMask() const
+    {
+        return fxMuteState.getDisplayMask();
+    }
+    bool isFxSlotMuted(int track, int slot) const;
+    void toggleFxSlotMute(int firstTrack, int lastTrack, int slot);
+    void setFxSlotMute(int firstTrack, int lastTrack, int slot, bool muted);
+    bool handleMidiFxMute(uint8_t number, uint8_t value,
+                          uint32_t selection);
+    void clearFxSlotMutes();
 
     static constexpr int TRACKS = 8; // todo: use kAllTracks in futore or other in mtStructs
     typedef float seqtimesec_t;
@@ -467,6 +483,10 @@ class Sequencer
             int16_t actual_pos_absolute = 0; // aktualna pozycja na potrzeby custom playMode
             int16_t custom_fx = 0;
             int16_t custom_fx_value = 0;
+            int8_t customFxSlotForStep = -1;
+            int8_t delayedCustomFxSlot = -1;
+            uint8_t sentCustomFxMask = 0;
+            bool rollFromCustomFx = false;
 
             uint16_t stepTimer = 0;  // tu liczymy microstepy w górę
             uint16_t stepLength = 0; // z tym porównujemy timer

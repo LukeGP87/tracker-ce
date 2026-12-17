@@ -218,6 +218,16 @@ const strItemTypeListText programChangeInModeSetup{ &mtConfig.midi.programChange
 const strItemTypeListText programChangeInChannelSetup{ &mtConfig.midi.programChangeInChannel,
                                                        17,
                                                        notesChannel };
+static const char* fxMuteMidiChannels[] = {
+    "Off", "1", "2", "3", "4", "5", "6", "7", "8",
+    "9", "10", "11", "12", "13", "14", "15", "16"
+};
+
+const strItemTypeListText fxMuteMidiChannelSetup{
+    &mtConfig.common.fxMuteMidiChannel,
+    17, fxMuteMidiChannels
+};
+
 const strItemTypeListText middleCSetup{ &mtConfig.midi.middleC, 4, middleC };
 const strItemTypeListTextWithAction slaveClockCompSetup{ &mtConfig.midi.slaveClockComp, std::size(slaveClockComp),  slaveClockComp, setSlaveClockCompValue };
 
@@ -256,6 +266,11 @@ cMenuItem melProgramChangeInChannel(menuMidi,
                                     programChangeInDesc,
                                     menuTypeItemListText,
                                     &programChangeInChannelSetup);
+cMenuItem melFxMuteMidiChannel(menuMidi,
+                               "FX mute MIDI channel",
+                               nullptr,
+                               menuTypeItemListText,
+                               &fxMuteMidiChannelSetup);
 cMenuItem melMiddleC(menuMidi, "Middle C", nullptr, menuTypeItemListText, &middleCSetup);
 cMenuItem melSlaveClockComp(menuMidi,
                             "Clock sync correction",

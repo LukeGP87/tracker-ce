@@ -140,6 +140,7 @@ void forceSaveConfig()
 //###############################################################
 void readConfig()
 {
+    mtConfig.common.fxMuteMidiChannel = 0;
     bool isCorrect = configManager->readData(0, &mtConfig.header, sizeof(mtConfig.header));
 
     if (!isCorrect)
@@ -236,6 +237,8 @@ void readConfig()
 
 void checkConfig()
 {
+    if (mtConfig.common.fxMuteMidiChannel > 16)
+        mtConfig.common.fxMuteMidiChannel = 0;
 
     if (mtConfig.audioCodecConfig.headphoneVolume < MASTER_VOLUME_MIN)
         mtConfig.audioCodecConfig.headphoneVolume = MASTER_VOLUME_MIN;
@@ -494,6 +497,7 @@ void checkConfig()
 
 void resetConfig()
 {
+    mtConfig.common.fxMuteMidiChannel = 0;
     // header ----------------------------------------
     strcpy(mtConfig.header.id, "EEPROM");
     mtConfig.header.id[6] = 0;

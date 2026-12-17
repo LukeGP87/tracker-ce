@@ -994,7 +994,8 @@ void cHorizontalTracker::fxes1()
                 actualColor = colors[14];
             else
             {
-                if (tracks->inactive[firstVisibleTrack + j])
+                if (tracks->inactive[firstVisibleTrack + j] ||
+                    tracks->isFxColumnMuted(firstVisibleTrack + j, 0))
                     actualColor = colors[12];
                 else if (*text == '-')
                     actualColor = colors[8];
@@ -1049,7 +1050,8 @@ void cHorizontalTracker::fxes2()
                 actualColor = colors[14];
             else
             {
-                if (tracks->inactive[firstVisibleTrack + j])
+                if (tracks->inactive[firstVisibleTrack + j] ||
+                    tracks->isFxColumnMuted(firstVisibleTrack + j, 1))
                     actualColor = colors[12];
                 else if (*text == '-')
                     actualColor = colors[9];
